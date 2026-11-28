@@ -4,6 +4,8 @@ All notable changes to this project are listed here ([Keep a Changelog](https://
 
 ## [Unreleased]
 
+- **Fix:** `/model` and `seele conv --model` refuse account names (`/model claude2` made every later prompt
+  in that chat fail with "issue with the selected model (claude2)"); they point to `/account` instead.
 - **`seele dm --to NAME_OR_ID [--file PATH ...] [TEXT | -]`**: direct-message a person as the bot (a user id, a
   `<@id>` mention or a name from `[people]`); opens the bot's DM channel through the REST API.
 - **Thread lights**: conversation threads are renamed to start with 🟠 (working), 🟢 (finished) or

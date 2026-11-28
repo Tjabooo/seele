@@ -549,6 +549,16 @@ class Seele(discord.Client):
             return local
         return self.cfg.host()
 
+    def not_a_model(self, name: str) -> str:
+        """Why NAME can't be a model ("" if it can): an account name typed into /model ran every later
+        prompt with --model claude2, which Claude Code rejects."""
+        name = name.strip()
+        if not name:
+            return "Give a model id or alias, or default."
+        if name in [a.name for a in self.cfg.accounts]:
+            return f"`{name}` is an account, not a model: use /account {name} (model stays as it is)."
+        return ""
+
     async def account_token(self, account) -> str | None:
         host = self.usage_host(account)
         if host.local:
@@ -1217,6 +1227,8 @@ class Seele(discord.Client):
                 raise RequestError(f"effort must be one of {', '.join(claude.EFFORTS)}, default")
             return "effort", "" if text == "default" else text
         if name == "model":
+            if (why := self.not_a_model(text)):
+                raise RequestError(why)
             return "model", "" if text == "default" else text
         if name == "mode":
             if text not in (*claude.MODES, "default"):
@@ -1436,6 +1448,8 @@ def register_commands(bot: Seele):
     async def model(interaction: discord.Interaction, name: str):
         if not await guard(interaction):
             return
+        if (why := bot.not_a_model(name)):
+            return await interaction.response.send_message(why, ephemeral=True)
         conv = await conv_of(interaction)
         conv.model = "" if name == "default" else name.strip()
         note = ""

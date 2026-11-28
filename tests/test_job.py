@@ -1173,3 +1173,13 @@ def test_plan_account_keeps_plan_stats(bot):
     asyncio.run(go())
     assert "--max-budget-usd" not in calls(fake)[0]["argv"]
     assert b.state.spend == {}
+
+
+def test_model_refuses_account_names(bot):
+    b, _ = bot
+    assert "account, not a model" in b.not_a_model("two")
+    assert b.not_a_model("claude-opus-5-5") == ""
+    assert b.not_a_model("default") == ""
+    with pytest.raises(botmod.RequestError, match="account, not a model"):
+        asyncio.run(b._setting("model", "one", b.cfg.host()))
+    assert asyncio.run(b._setting("model", "opus", b.cfg.host())) == ("model", "opus")
