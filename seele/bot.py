@@ -56,6 +56,7 @@ class Pending:
     prompt: str
     human: bool = True
     new_session: bool = False
+    effort: str = ""  # forced by [person_effort] for whoever sent it
 
 
 @dataclass
@@ -78,6 +79,7 @@ class Job:
     tracker: agents.Tracker | None = None
     resume_failed: bool = False
     account: str = ""
+    effort: str = ""  # forced by [person_effort]; overrides every chat/account/default effort
     api: bool = False  # the account pays from API credit: count what the run costs
     meter: credit.Meter = field(default_factory=credit.Meter)
     cost: float = 0.0  # API spend of this run
@@ -118,7 +120,8 @@ class RetryView(discord.ui.View):
             conv.account = name
             bot.state.save()
             await interaction.response.send_message(f"Switched this conversation to **{name}**, retrying.")
-            bot.enqueue(key, channel, conv.last_prompt or "Continue.", human=True)
+            bot.enqueue(key, channel, conv.last_prompt or "Continue.", human=True,
+                        effort=bot.last_effort.get(key, ""))
         return callback
 
 
@@ -214,6 +217,15 @@ def merged(*lists: list[dict]) -> list[dict]:
     return out
 
 
+def split_pending(pending: list[Pending]) -> tuple[list[Pending], list[Pending]]:
+    """(run now, keep queued): the waiting prompts that share the first one's forced effort run together,
+    so one person's forced effort never leaks into someone else's prompt."""
+    if not pending:
+        return [], []
+    level = pending[0].effort
+    return [p for p in pending if p.effort == level], [p for p in pending if p.effort != level]
+
+
 def outcome_light(job: Job | None, conv: Conversation, crashed: bool = False) -> str:
     """🟢 when the prompt's last turn went through; 🔴 when it failed, was stopped, never ran or waits
     for an auto-resume."""
@@ -239,6 +251,7 @@ class Seele(discord.Client):
         self.tree = app_commands.CommandTree(self)
         self.jobs: dict[int, Job] = {}
         self.queue: dict[int, list[Pending]] = {}
+        self.last_effort: dict[int, str] = {}  # forced effort of each chat's last run (for Retry)
         self.slots = asyncio.Semaphore(int(os.environ.get("SEELE_MAX_PARALLEL", "3")))
         self.owners: set[int] = set(cfg.owners)
         self.tasks: set[asyncio.Task] = set()
@@ -385,7 +398,7 @@ class Seele(discord.Client):
         if not prompt.strip():
             return
         name = self.cfg.name_for(msg.author.id, msg.author.display_name)
-        where = await self.deliver(key, channel, tag_prompt(name, prompt))
+        where = await self.deliver(key, channel, tag_prompt(name, prompt), effort=self.cfg.effort_for(msg.author.id))
         if where != "started":
             await msg.add_reaction("📨" if where == "live" else "📥")
 
@@ -413,31 +426,34 @@ class Seele(discord.Client):
         return ((prompt or "See the attached files.") + f"\n\nAttached files (saved on this machine){note}:\n"
                 + "\n".join(lines))
 
-    async def deliver(self, key: int, channel, prompt: str, human: bool = True) -> str:
+    async def deliver(self, key: int, channel, prompt: str, human: bool = True, effort: str = "") -> str:
         """A message for a conversation: start a job, write it into the running process
-        ("live"), or queue it for when the job ends. Returns which one happened."""
+        ("live"), or queue it for when the job ends. Returns which one happened. A forced `effort`
+        only goes live into a run with the same forced effort; otherwise it waits for its own run."""
         job = self.jobs.get(key)
         if job is None:
-            self.submit(key, channel, prompt, human=human)
+            self.submit(key, channel, prompt, human=human, effort=effort)
             return "started"
-        if job.run and await job.run.send(prompt):
+        if job.effort == effort and job.run and await job.run.send(prompt):
             job.log.append("📨 " + " ".join(prompt.split())[:140])
             job.dirty = True
             return "live"
-        self.queue.setdefault(key, []).append(Pending(prompt, human))
+        self.queue.setdefault(key, []).append(Pending(prompt, human, effort=effort))
         return "queued"
 
-    def enqueue(self, key: int, channel, prompt: str, *, human: bool = False, new_session: bool = False) -> str:
+    def enqueue(self, key: int, channel, prompt: str, *, human: bool = False, new_session: bool = False,
+                effort: str = "") -> str:
         """Run a prompt once the conversation's current job (if any) has ended."""
         if key in self.jobs:
-            self.queue.setdefault(key, []).append(Pending(prompt, human, new_session))
+            self.queue.setdefault(key, []).append(Pending(prompt, human, new_session, effort))
             return "queued"
-        self.submit(key, channel, prompt, human=human, new_session=new_session)
+        self.submit(key, channel, prompt, human=human, new_session=new_session, effort=effort)
         return "started"
 
-    def submit(self, key: int, channel, prompt: str, *, human: bool = True, new_session: bool = False):
-        self.jobs[key] = Job(channel, prompt, key=key)  # placeholder: marks the chat busy right away
-        self.spawn(self.run_job(key, channel, prompt, human=human, new_session=new_session))
+    def submit(self, key: int, channel, prompt: str, *, human: bool = True, new_session: bool = False,
+               effort: str = ""):
+        self.jobs[key] = Job(channel, prompt, key=key, effort=effort)  # placeholder: marks the chat busy right away
+        self.spawn(self.run_job(key, channel, prompt, human=human, new_session=new_session, effort=effort))
 
     def stop(self, key: int) -> bool:
         self.queue.pop(key, None)
@@ -622,7 +638,8 @@ class Seele(discord.Client):
             return "Usage unavailable. Check that this host is reachable and Codex is signed in."
         return usage.format_codex(limits)
 
-    async def run_job(self, key: int, channel, prompt: str, *, human: bool = True, new_session: bool = False):
+    async def run_job(self, key: int, channel, prompt: str, *, human: bool = True, new_session: bool = False,
+                      effort: str = ""):
         crashed = False
         self.mark(key, channel, lights.BUSY)
         try:
@@ -641,7 +658,7 @@ class Seele(discord.Client):
                 await channel.send("-# ⏸ Auto-resume cancelled: a new prompt started first"
                                    + (f" (it names the {n} stopped agent{'s' * (n != 1)})." if n else "."))
             retried = False
-            while await self.attempt(key, channel, prompt, retried):
+            while await self.attempt(key, channel, prompt, retried, effort):
                 retried = True
         except Exception as e:  # never leave a conversation stuck
             crashed = True
@@ -652,17 +669,22 @@ class Seele(discord.Client):
                 pass
         finally:
             job = self.jobs.pop(key, None)
-            pending = self.queue.pop(key, None)
+            pending, later = split_pending(self.queue.pop(key, None) or [])
+            if later:
+                self.queue[key] = later
             if not pending:
                 self.mark(key, channel, outcome_light(job, self.state.get(key), crashed))
             if pending:
                 self.submit(key, channel, "\n\n".join(p.prompt for p in pending),
-                            human=any(p.human for p in pending), new_session=any(p.new_session for p in pending))
+                            human=any(p.human for p in pending), new_session=any(p.new_session for p in pending),
+                            effort=pending[0].effort)
 
-    async def attempt(self, key: int, channel, prompt: str, retried: bool) -> bool:
-        """Run one agent process. Return True if a missing session should be retried from scratch."""
+    async def attempt(self, key: int, channel, prompt: str, retried: bool, forced: str = "") -> bool:
+        """Run one agent process. Return True if a missing session should be retried from scratch.
+        `forced` is a [person_effort] level that beats the chat's, the account's and the default effort."""
         conv = self.state.get(key)
         conv.last_prompt = prompt
+        self.last_effort[key] = forced
         host = self.host_of(conv)
         if not host.local:
             async def waking():
@@ -674,6 +696,7 @@ class Seele(discord.Client):
                 await channel.send(f"⚠️ {e}")
                 return False
         cwd, account, model, effort, mode = self.settings_for(conv)
+        effort = forced or effort
         try:
             ok = (await host.op("isdir", cwd)) if not host.local else Path(cwd).is_dir()
         except HostError as e:
@@ -692,12 +715,13 @@ class Seele(discord.Client):
         if self.is_codex(channel):  # Codex: same machine, folder and session handling; no accounts or billing
             live = False
             cmodel, ceffort = self.codex_settings(conv)
+            ceffort = forced or ceffort
             argv = codex.build_argv(self.cfg.codex.binary, session_id=conv.session_id, model=cmodel,
                                     effort=ceffort, system_prompt=system, sandbox=self.codex_sandbox(conv))
-            job = Job(channel, prompt, key=key, codex=True)
+            job = Job(channel, prompt, key=key, codex=True, effort=forced)
             job.meta = " · ".join(filter(None, [
                 host.name if len(self.cfg.hosts) > 1 else "", host.short(cwd), "Codex", cmodel or "default model",
-                f"effort {ceffort or 'default'}", self.codex_sandbox(conv), "🎮 guard on" if guard else ""]))
+                f"effort {ceffort or 'default'}" + (" (forced)" if forced else ""), self.codex_sandbox(conv), "🎮 guard on" if guard else ""]))
             job.tracker = agents.Tracker(self.board, key, conv, getattr(channel, "jump_url", "") or "")
             env, unset = dict(self.cfg.env), ()
         else:
@@ -713,10 +737,10 @@ class Seele(discord.Client):
             argv = claude.build_argv(host.claude_bin or self.cfg.claude_bin, session_id=conv.session_id or None,
                                      model=model or None, effort=effort or None, mode=mode, system_prompt=system,
                                      live=live, max_budget=cap)
-            job = Job(channel, prompt, key=key, account=account.name, api=account.api)
+            job = Job(channel, prompt, key=key, account=account.name, api=account.api, effort=forced)
             job.meta = " · ".join(filter(None, [
                 host.name if len(self.cfg.hosts) > 1 else "", host.short(cwd), account.name, model or "default model",
-                f"effort {effort or await self.saved_effort(host) or 'default'}", mode,
+                f"effort {effort or await self.saved_effort(host) or 'default'}" + (" (forced)" if forced else ""), mode,
                 f"💳 API credit (cap {credit.money(cap)})" if cap else ("💳 API credit" if account.api else ""),
                 "🎮 guard on" if guard else ""]))
             job.tracker = agents.Tracker(
@@ -1301,7 +1325,7 @@ class Seele(discord.Client):
         except discord.HTTPException as e:
             log.warning("could not show the prompt in %s: %s", key, e)
         where = self.enqueue(key, channel, tag_prompt(name, text) if name else text,
-                             human=False, new_session=new_session)
+                             human=False, new_session=new_session, effort=self.cfg.effort_for(name))
         return f"conversation {key}: prompt {'started' if where == 'started' else 'queued until the current run ends'}"
 
 

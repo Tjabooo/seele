@@ -75,6 +75,7 @@ seele ▸ ✅ Done · 1:07 · 9 tools · 5 h 13% · `3f2a91c0`
 - **Owner only.** Everyone else is ignored; the owner defaults to the Discord application's owner.
 - **Knows who's talking.** With several owners, every prompt starts with `[Discord message from NAME]`
   (names from `[people]` in the config, else the Discord display name), so Claude can tell them apart.
+  `[person_effort]` can pin one person's prompts to an effort level, whatever the chat is set to.
 
 ## Install
 

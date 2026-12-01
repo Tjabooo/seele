@@ -21,6 +21,12 @@ max_upload_mb = 10
 [people]
 # 123456789012345678 = "Alice"
 
+# Force an effort level on someone's prompts (user id or [people] name). It beats the chat's /effort,
+# the account's and the default effort, in Claude and Codex chats; their messages never join a run
+# at a different effort as live input (they wait for their own run).
+[person_effort]
+# Alice = "medium"
+
 [claude]
 binary = "claude"
 default_cwd = "~"            # where new conversations start

@@ -467,3 +467,22 @@ def test_tracker_reports_agents_stopped_by_limits_and_outages(tmp_path):
     assert seen == [("a1", "agent 1", "limit"), ("a2", "", "limit"), ("a3", "agent 3", "network"),
                     ("a4", "agent 4", "server"), ("a6", "U2-UBD: ride/cove UI, size/stud UI, G7b", "network")]
     assert tracker.cards["a1"].status == "failed"
+
+
+def test_person_effort_by_name_or_id(tmp_path):
+    cfg_file = tmp_path / "c.toml"
+    cfg_file.write_text('''
+[people]
+901 = "Oliver"
+902 = "ebi"
+[person_effort]
+ebi = "Medium"
+903 = "low"
+''')
+    cfg = config.load(cfg_file)
+    assert cfg.person_effort == {902: "medium", 903: "low"}
+    assert cfg.effort_for(902) == cfg.effort_for("ebi") == cfg.effort_for("EBI") == "medium"
+    assert cfg.effort_for(901) == cfg.effort_for("Oliver") == cfg.effort_for("someone") == cfg.effort_for("") == ""
+    cfg_file.write_text('[person_effort]\n902 = "turbo"\n')
+    with pytest.raises(ValueError, match="person_effort"):
+        config.load(cfg_file)

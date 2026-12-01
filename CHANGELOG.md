@@ -4,6 +4,10 @@ All notable changes to this project are listed here ([Keep a Changelog](https://
 
 ## [Unreleased]
 
+- **`[person_effort]`**: force an effort level on one person's prompts (user id or `[people]` name), in Claude
+  and Codex chats, over the chat's `/effort`, the account's and the default effort. `seele prompt --as NAME`
+  follows it too, the status line says "(forced)", and their messages wait for their own run instead of
+  joining a run at another effort as live input.
 - **Fix:** `/model` and `seele conv --model` refuse account names (`/model claude2` made every later prompt
   in that chat fail with "issue with the selected model (claude2)"); they point to `/account` instead.
 - **`seele dm --to NAME_OR_ID [--file PATH ...] [TEXT | -]`**: direct-message a person as the bot (a user id, a

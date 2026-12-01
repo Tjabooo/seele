@@ -384,7 +384,7 @@ def test_codex_channel_opens_fresh_threads_and_inherits_settings(bot, tmp_path, 
         channel.threads[thread.id] = thread
         return thread
 
-    async def deliver(key, target, prompt):
+    async def deliver(key, target, prompt, **kw):
         delivered.append((key, target, prompt))
         return "started"
 
@@ -1183,3 +1183,43 @@ def test_model_refuses_account_names(bot):
     with pytest.raises(botmod.RequestError, match="account, not a model"):
         asyncio.run(b._setting("model", "one", b.cfg.host()))
     assert asyncio.run(b._setting("model", "opus", b.cfg.host())) == ("model", "opus")
+
+
+def test_forced_effort_beats_chat_and_never_leaks(bot):
+    b, fake = bot
+    b.cfg.live_input = False
+    b.state.get(1).effort = "xhigh"
+    ch = Channel()
+
+    async def go():
+        b.submit(1, ch, "from ebi", effort="medium")
+        await until(lambda: not b.jobs)
+        b.submit(1, ch, "from oliver")
+        await until(lambda: not b.jobs)
+    asyncio.run(go())
+    argvs = [c["argv"] for c in calls(fake)]
+    assert argvs[0][argvs[0].index("--effort") + 1] == "medium"
+    assert argvs[1][argvs[1].index("--effort") + 1] == "xhigh"
+    assert b.state.get(1).effort == "xhigh"  # the chat's own setting is untouched
+    assert any("effort medium (forced)" in (m.content or "") for m in ch.sent)
+
+
+def test_queued_prompts_run_per_forced_effort():
+    P = botmod.Pending
+    now, later = botmod.split_pending([P("a"), P("b", effort="medium"), P("c")])
+    assert [p.prompt for p in now] == ["a", "c"] and [p.prompt for p in later] == ["b"]
+    assert botmod.split_pending([]) == ([], [])
+
+
+def test_forced_prompt_waits_instead_of_joining_a_live_run(bot):
+    b, _ = bot
+    ch = Channel()
+    sent = []
+    run = SimpleNamespace(send=AsyncMock(side_effect=lambda p: sent.append(p) or True))
+    b.jobs[1] = botmod.Job(ch, "x", key=1, run=run)
+
+    async def go():
+        assert await b.deliver(1, ch, "ebi here", effort="medium") == "queued"
+        assert await b.deliver(1, ch, "oliver here") == "live"
+    asyncio.run(go())
+    assert sent == ["oliver here"] and [p.effort for p in b.queue[1]] == ["medium"]

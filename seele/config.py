@@ -8,6 +8,7 @@ import tomllib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from . import claude
 from .hosts import Host
 
 CONFIG_PATH = Path(os.environ.get("SEELE_CONFIG", "~/.config/seele/config.toml")).expanduser()
@@ -80,6 +81,7 @@ class Config:
     token: str = ""
     owners: set[int] = field(default_factory=set)
     people: dict[int, str] = field(default_factory=dict)  # Discord user id -> name Claude sees
+    person_effort: dict[int, str] = field(default_factory=dict)  # Discord user id -> effort forced on their prompts
     guilds: list[int] = field(default_factory=list)
     claude_bin: str = "claude"
     projects_root: Path = Path("~/Projects").expanduser()
@@ -115,6 +117,15 @@ class Config:
 
     def name_for(self, uid: int, fallback: str) -> str:
         return self.people.get(uid) or fallback
+
+    def effort_for(self, person: int | str | None) -> str:
+        """The effort `[person_effort]` forces on this person's prompts (a user id or a `[people]` name); "" = none."""
+        if person is None or person == "" or not self.person_effort:
+            return ""
+        try:
+            return self.person_effort.get(self.user_id(person), "")
+        except ValueError:
+            return ""
 
     def channel_id(self, value: str | int) -> int:
         """A channel id from an id, a `<#id>` mention or a name in `[channels]`."""
@@ -184,6 +195,11 @@ def load(path: Path = CONFIG_PATH) -> Config:
     cfg.token = os.environ.get("DISCORD_TOKEN") or raw.get("token", "")
     cfg.owners = {int(x) for x in raw.get("owners", [])}
     cfg.people = {int(k): str(v) for k, v in raw.get("people", {}).items()}
+    for who, level in raw.get("person_effort", {}).items():  # keys: user ids or [people] names
+        level = str(level).strip().lower()
+        if level not in claude.EFFORTS:
+            raise ValueError(f"[person_effort] {who}: effort must be one of {', '.join(claude.EFFORTS)}")
+        cfg.person_effort[cfg.user_id(who)] = level
     cfg.guilds = [int(x) for x in raw.get("guilds", [])]
     c = raw.get("claude", {})
     cfg.claude_bin = c.get("binary", cfg.claude_bin)
