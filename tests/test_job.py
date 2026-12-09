@@ -467,6 +467,28 @@ def test_codex_thread_commands_use_inherited_settings(bot, tmp_path, monkeypatch
     asyncio.run(go())
 
 
+def test_autocomplete_answers_owners_only(bot, tmp_path):
+    """/cd's autocomplete lists folders on the machine: a stranger who can see the commands gets nothing."""
+    b, _ = bot
+    b.owners = {42}
+    b.get_channel = lambda key: Channel(key)
+    (tmp_path / "secret-project").mkdir()
+    typed = str(tmp_path) + "/"
+
+    def ask(command, param, uid, current):
+        interaction = SimpleNamespace(channel_id=9, channel=Channel(9), user=SimpleNamespace(id=uid),
+                                      namespace=SimpleNamespace(device=""))
+        return asyncio.run(b.tree.get_command(command)._params[param].autocomplete(interaction, current))
+
+    assert [c.value for c in ask("cd", "path", 42, typed)] == [str(tmp_path / "secret-project")]
+    assert ask("cd", "path", 7, typed) == []
+    b.state.convs.pop("9", None)  # the owner's look-up may open the chat...
+    for command, param in (("cd", "path"), ("host", "name"), ("model", "name"), ("account", "name"),
+                           ("screenshot", "device"), ("screenshot", "workspace")):
+        assert ask(command, param, 7, "") == []
+    assert not b.state.has(9)  # ...a stranger's never does
+
+
 def test_usage_adds_codex_from_the_chat_host(bot, monkeypatch):
     b, _ = bot
     channel = Channel(7)

@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import shutil
 import socket
+import time
 import tomllib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -308,8 +311,18 @@ class State:
                     self.convs[key] = Conversation(**{k: v for k, v in val.items() if k in fields})
                 self.agents = {str(k): v for k, v in (raw.get("agents") or {}).items() if isinstance(v, dict)}
                 self.spend = {str(k): v for k, v in (raw.get("spend") or {}).items() if isinstance(v, dict)}
-            except (OSError, json.JSONDecodeError, TypeError, AttributeError):
-                pass
+            except (OSError, json.JSONDecodeError, TypeError, AttributeError) as e:
+                # The next save() replaces the file: keep what couldn't be read (every chat's session
+                # and the API spend count are in it) instead of silently starting from nothing.
+                try:  # named after the file's own time: reading the same broken file again makes no new copy
+                    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(path.stat().st_mtime))
+                    keep = path.with_name(f"{path.name}.unreadable-{stamp}")
+                    if not keep.exists():
+                        shutil.copy2(path, keep)
+                except OSError:
+                    keep = None
+                logging.getLogger("seele").error("could not read %s (%s); %s", path, e,
+                                                 f"kept a copy as {keep.name}" if keep else "no copy could be kept")
 
     def get(self, channel_id: int) -> Conversation:
         return self.convs.setdefault(str(channel_id), Conversation())

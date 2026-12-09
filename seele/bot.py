@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import functools
 import io
 import json
 import logging
@@ -1349,6 +1350,16 @@ def register_commands(bot: Seele):
             return False
         return True
 
+    def owners_only(fn):
+        """Autocomplete answers only an owner: its choices are folder, window, machine and account names
+        (anyone who can see the commands could otherwise list folders through /cd)."""
+        @functools.wraps(fn)
+        async def wrapped(interaction, current: str):
+            if not bot.is_owner_id(interaction.user.id):
+                return []
+            return await fn(interaction, current)
+        return wrapped
+
     async def conv_of(interaction: discord.Interaction) -> Conversation:
         return await bot.ensure_conv(interaction.channel_id)
 
@@ -1389,6 +1400,7 @@ def register_commands(bot: Seele):
                     "Fresh session next message.")
 
     @cd.autocomplete("path")
+    @owners_only
     async def cd_complete(interaction, current: str):
         host = bot.host_of(await conv_of(interaction))
         if host.local:
@@ -1423,6 +1435,7 @@ def register_commands(bot: Seele):
                                         f"Folder `{host.short(cwd)}`, account **{acc.name}**, fresh session next message.")
 
     @host_cmd.autocomplete("name")
+    @owners_only
     async def host_complete(_interaction, current: str):
         return [app_commands.Choice(name=n, value=n) for n in ["default", *bot.cfg.hosts] if current.lower() in n.lower()]
 
@@ -1492,6 +1505,7 @@ def register_commands(bot: Seele):
         await interaction.response.send_message(f"🧠 Model here: **{conv.model or default}**.{note}")
 
     @model.autocomplete("name")
+    @owners_only
     async def model_complete(interaction, current: str):
         if bot.is_codex(interaction.channel):
             key = next((k for k in (interaction.channel_id, getattr(interaction.channel, "parent_id", None))
@@ -1546,6 +1560,7 @@ def register_commands(bot: Seele):
         await interaction.response.send_message(f"👤 Account here: **{acc.name}**{' (auto)' if not conv.account else ''}.")
 
     @account.autocomplete("name")
+    @owners_only
     async def account_complete(_interaction, current: str):
         return [app_commands.Choice(name=n, value=n) for n in ["auto", *[a.name for a in bot.cfg.accounts]]
                 if current.lower() in n.lower()]
@@ -1776,10 +1791,12 @@ def register_commands(bot: Seele):
         await interaction.followup.send(caption, files=files, view=ShotView(host, workspace))
 
     @screenshot.autocomplete("device")
+    @owners_only
     async def screenshot_device(_interaction, current: str):
         return [app_commands.Choice(name=n, value=n) for n in bot.cfg.hosts if current.lower() in n.lower()][:25]
 
     @screenshot.autocomplete("workspace")
+    @owners_only
     async def screenshot_workspace(interaction, current: str):
         device = getattr(interaction.namespace, "device", "") or ""
         host = bot.cfg.hosts.get(device) or bot.host_of(await conv_of(interaction))

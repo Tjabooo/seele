@@ -184,6 +184,21 @@ def test_config_channels_and_new_fields(tmp_path):
     assert child.agents_channel == "55" and child.autoresume and child.resume_at == 0
 
 
+def test_unreadable_state_is_kept_not_overwritten(tmp_path):
+    """A state file that can't be parsed must survive the next save (sessions + API spend live in it)."""
+    path = tmp_path / "s.json"
+    path.write_text('{"conversations": {"5": {"session_id": "abc"}}, "spend": {"api": {"usd": 12.5')  # cut off
+    st = config.State(path)
+    assert not st.convs and not st.spend
+    config.State(path)  # a second read of the same broken file makes no second copy
+    st.get(6).cwd = "/x"
+    st.save()
+    kept = [p for p in tmp_path.iterdir() if ".unreadable-" in p.name]
+    assert len(kept) == 1 and '"usd": 12.5' in kept[0].read_text()
+    assert config.State(path).get(6).cwd == "/x"
+
+
+
 def test_parse_error_result_and_rate():
     [ev] = claude.parse_line(line(type="result", subtype="error_during_execution", is_error=True,
                                   errors=["boom"]))

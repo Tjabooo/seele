@@ -4,6 +4,12 @@ All notable changes to this project are listed here ([Keep a Changelog](https://
 
 ## [Unreleased]
 
+- **Fix:** slash-command autocomplete answers owners only. `/cd`'s path completion listed folders (and
+  `/screenshot`'s workspace completion window titles) for anyone who could see the commands.
+- **Fix:** a state file that can't be parsed is kept as `state.json.unreadable-<time>` instead of being
+  silently replaced by an empty one on the next save (every chat's session and the API spend count).
+- **Fix:** `seele-restart-later` also waits for runs on other machines (`ssh` children of the bot), not
+  only local `claude`/`codex` processes.
 - **`[person_effort]`**: force an effort level on one person's prompts (user id or `[people]` name), in Claude
   and Codex chats, over the chat's `/effort`, the account's and the default effort. `seele prompt --as NAME`
   follows it too, the status line says "(forced)", and their messages wait for their own run instead of

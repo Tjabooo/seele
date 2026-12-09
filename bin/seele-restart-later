@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Restart the seele user service once no Claude Code or Codex process runs inside it.
+# Restart the seele user service once no Claude Code or Codex process (local, or over ssh on another
+# machine) runs inside it.
 # A plain restart kills every running prompt (and all of its background agents), so this waits:
 # it looks at the service's cgroup every SEELE_RESTART_EVERY seconds (default 60) and restarts the
 # service as soon as no agent process is left in it, then exits.
@@ -23,8 +24,8 @@ agent_running() {
     [ -n "$pid" ] || continue
     comm="$(cat "/proc/$pid/comm" 2>/dev/null || true)"
     arg0="$(tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | head -n 1 || true)"
-    case "$comm:${arg0##*/}" in
-      claude:*|*:claude|codex:*|*:codex) return 0 ;;
+    case "$comm:${arg0##*/}" in  # ssh: a run on another machine ([hosts]) is an ssh child here
+      claude:*|*:claude|codex:*|*:codex|ssh:*|*:ssh) return 0 ;;
     esac
   done < <(find "$dir" -name cgroup.procs -exec cat {} + 2>/dev/null || true)
   return 1
@@ -83,7 +84,7 @@ case "${1:-}" in
     fi
     ;;
   -h|--help)
-    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
     ;;
   *)
     echo "usage: seele-restart-later [--status|--cancel|--wait]" >&2
